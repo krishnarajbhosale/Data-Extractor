@@ -1,0 +1,329 @@
+# All layout knowledge lives here. Teaching the tool a new invoice layout should be an
+# edit to this file, never a code change.
+#
+# Columns are matched by LABEL, never by position. Real invoices in the sample set put
+# quantity at index 2, index 4 and index 6 depending on the year, and some drop columns
+# entirely. Matching is: normalise the header cell (lowercase, collapse whitespace and
+# punctuation), then find the longest synonym contained in it. Longest match wins, so
+# "total amount inr" beats a bare "amount".
+#
+# Header cells are frequently mangled by the PDF text layer, with adjacent columns
+# bleeding together, e.g. "Artikel nummeMre part numberqua". Synonyms are therefore
+# matched as substrings, not as whole cells.
+
+column_roles:
+
+  item_no:
+    synonyms:
+      - "item no"
+      - "item"
+      - "sr no"
+      - "sr. no"
+      - "srno"
+      - "pos"
+      - "no p p"          # № п/п with punctuation stripped
+      - "п п"
+    required: true
+
+  part_code:
+    synonyms:
+      - "artikelnummer part number"
+      - "artikel nummer part number"
+      - "artikel part number"
+      - "part number"
+      - "part code"
+      - "artikelnummer"
+      - "artikel nummer"
+      - "arti no"
+      - "no zapchasti"
+      - "запчасти"
+    required: false        # some 2023-24 layouts have no part-code column at all
+
+  name:
+    synonyms:
+      - "artikelname name of the part"
+      - "artikelname nameofthepart"
+      - "name of the part"
+      - "name of part"
+      - "nameofthepart"
+      - "artikelname"
+      - "название запчасти"
+      - "название"
+    required: true
+
+  machine_type:
+    synonyms:
+      - "maschinentyp machine typ"
+      - "maschinentyp machinetyp"
+      - "machine type"
+      - "machine typ"
+      - "maschinentyp"
+      - "maschine"
+      - "machine"
+      - "model"
+      - "модель"
+    required: false
+
+  delivery_week:
+    synonyms:
+      - "delivery week"
+      - "delevery week"
+      - "delivery time"
+      - "del week"
+      - "delivery"
+      - "срок изготовления"
+      - "поставка месяц"
+      - "поставка"
+    required: false
+
+  quantity:
+    synonyms:
+      - "menge quantity"
+      - "quantity"
+      - "quantit y"
+      - "quan tity"
+      - "menge"
+      - "кол во"
+      - "qty"
+    required: false        # 023-style layouts omit it; those rows cannot pass the line check
+
+  rate:
+    synonyms:
+      - "rate inr"
+      - "rate/inr"
+      - "rate in inr"
+      - "rate"
+      - "расценка inr"
+      - "расценка"
+      - "курс inr"
+      - "курс"
+    # Used only if the primary pass left this role unfilled, against columns no other
+    # role claimed. "Amount INR" means the TOTAL in layouts that also print "Rate INR"
+    # (2024-25), but means the RATE in the 2023 layout whose total column is headed
+    # "Total Amount INR". Resolving it by what else the table contains, rather than by a
+    # fixed synonym, is what makes both readings correct.
+    fallback_synonyms:
+      - "amount inr"
+      - "amount"
+      - "рупии"
+    required: true
+
+  total:
+    synonyms:
+      - "total amount inr"
+      - "total amountinr"
+      - "total amount"
+      - "amount inr"
+      - "amount/inr"
+      - "price in inr"
+      - "total"
+      - "amount"
+      - "общая стоимость"
+      - "общая сумма"
+      - "общая"
+    required: true
+
+  image:
+    synonyms:
+      - "part image"
+      - "part img"
+      - "image"
+      - "изображение детали"
+      - "изображение"
+    required: false
+
+  # Only ever appears on the page-1 summary table, never on an annexure. Used to tell
+  # the two apart - see summary_table_roles below.
+  hsn:
+    synonyms:
+      - "hsn code"
+      - "hsn"
+    required: false
+
+  serial_number:
+    synonyms:
+      - "serien nummer serial number"
+      - "serien nummer"
+      - "serial number"
+    required: false
+
+  catalogue_ref:
+    synonyms:
+      - "katalogblatt"
+      - "no of catalogue page"
+      - "catalogue page"
+    required: false
+
+
+# Telling the annexure apart from the page-1 summary table.
+#
+# The page-1 summary resolves item/name/qty/rate/total just like an annexure does - its
+# single row reads "1 | AS PER ANNEXURE 'A' | 84463090 | 01 Lot | 652843.80 | 652843.80".
+# Left unguarded it would enter the output as a phantom part worth the whole invoice.
+table_identity:
+  # If a table resolves ANY of these roles it is the page-1 summary, not an annexure.
+  summary_table_roles:
+    - hsn
+  # An annexure must resolve at least one of these. A parts table always carries at
+  # least one of part code / image / machine / delivery week; the summary carries none.
+  annexure_signal_roles:
+    - part_code
+    - image
+    - machine_type
+    - delivery_week
+
+
+# Rows that terminate or annotate the annexure table rather than describing a part.
+# Matched case-insensitively against the joined row text.
+non_item_row_markers:
+  - "total amount"
+  - "total ex-works"
+  - "total ex works"
+  - "grand total"
+  - "basic ex-works"
+  - "total cfr"
+  - "total cpt"
+  - "packing"
+  - "freight"
+
+
+# --- Reconciliation target on page 1 ---------------------------------------------
+#
+# The annexure line totals must reconcile against the PRE-packing ex-works figure.
+# Several invoices print TWO different "basic" figures and the difference is 3%:
+#
+#   AS PER ANNEXURE 'A' ...................... 31,65,800.00   <- the annexure sum
+#   PACKING CHARGES 3 % ......................    94,974.00
+#   FINAL BASIC EX-WORKS ANKLESHWAR PRICE : - 32,60,774.00    <- post-packing
+#
+# Note that "FINAL BASIC EX-WORKS ANKLESHWAR PRICE" contains the whole of
+# "basic ex-works ankleshwar price", so the post-packing label must be excluded
+# explicitly or it silently wins and every line sum looks 3% short.
+
+# Tried in this order. The annexure figure is the most direct statement of the target.
+annexure_total_labels:
+  - "as per annexure"
+  - "total ex-works price"
+  - "total ex works price"
+
+# A valid target ONLY when the invoice has no separate packing line.
+basic_price_labels:
+  - "basic ex-works ankleshwar price"
+  - "basic ex works ankleshwar price"
+  - "basic ex-works price"
+
+# Post-packing. Never the reconciliation target; used only to cross-check
+# annexure_sum + packing == this.
+post_packing_labels:
+  - "final basic ex-works ankleshwar price"
+  - "final basic ex works ankleshwar price"
+  - "final basic ex-works price"
+
+packing_labels:
+  - "packing charges"
+  - "packing charge"
+
+# Lines on page 1 that are explicitly NOT the reconciliation target.
+final_total_labels:
+  - "c p t"
+  - "cpt"
+  - "cfr"
+  - "total cfr"
+  - "add: freight"
+  - "add. freight"
+  - "freight"
+
+
+header:
+  # JI or JP, optional /H/, optional trailing /Rev or -Rev.
+  ref_patterns:
+    - "(?:JI|JP)\\s*/\\s*CP\\s*/\\s*(?:H\\s*/\\s*)?\\d{4}\\s*/\\s*\\d{1,4}(?:\\s*[/-]\\s*Rev)?"
+  ref_label_hints:
+    - "ref"
+    - "ref no"
+    - "reference"
+
+  date_label_hints:
+    - "date"
+    - "dated"
+  # Both styles occur in the sample set: 18/04/2023 and June 15, 2024.
+  date_formats:
+    - "%d/%m/%Y"
+    - "%d-%m-%Y"
+    - "%d.%m.%Y"
+    - "%B %d, %Y"
+    - "%b %d, %Y"
+    - "%d %B %Y"
+    - "%d %b %Y"
+  # Day-first, because 04/07/2025 in these invoices means 4 July.
+  dayfirst: true
+
+  gstin_pattern: "\\b\\d{2}[A-Z]{5}\\d{4}[A-Z]\\d[A-Z\\d]Z[A-Z\\d]\\b"
+
+  customer_hints:
+    - "chempack"
+
+
+# Prompt used to transcribe a scanned annexure page. Layout knowledge belongs here, not
+# in code. Naming the header rows explicitly matters more than it looks: without it the
+# model transcribed the Russian HEADER row into the data fields (part_code came back as
+# "kOnAeraJm", a garbling of "код детали") and took 5x longer. With it, the same model on
+# the same image read every field correctly in 38 seconds.
+vision:
+  page_prompt: |
+    This image shows a parts table titled ANNEXURE.
+
+    The table has TWO header rows you must IGNORE:
+      - an English header row, typically: SR NO | PART NUMBER | NAME OF THE PART |
+        MACHINE | DELEVERY WEEK | QUANTITY | RATE INR | TOTAL AMOUNT INR | PART IMAGE
+      - a Russian header row, typically: N п/п | код детали | Название | тип машины |
+        Неделя доставки | кол-во | расценка INR | общая стоимость | Изображение детали
+    Also IGNORE any final row that contains only a total.
+
+    Transcribe only the DATA rows - the ones whose first cell is a plain number such as
+    1, 2 or 3. Read across the columns in the order listed above.
+
+    item_no is that first cell. Always report it - "1" for the first data row, "2" for
+    the second, and so on, exactly as printed in the SR NO column.
+
+    The PART NUMBER cell looks like Z4O-03605 or 2OB-1411: copy it character by
+    character. Letter O and digit 0 look similar - decide carefully which is printed.
+
+    Copy exactly what is printed. Do not calculate, infer or correct anything. Use null
+    for any value that is genuinely illegible.
+
+    Reply with only JSON in this shape, one object per data row, and nothing else:
+    {"rows":[{"item_no":"<SR NO as printed>","part_code":"<code>","name_en":"<English name>","name_ru":"<Russian name>","machine_type":"<machine>","delivery_week":"<weeks>","quantity":<number>,"rate_inr":<number>,"total_inr":<number>}]}
+
+
+part_code:
+  # Deliberately loose - real codes include VYC-00189B, Z4B-00619A, YVA-0101,
+  # DWLD-10010G, AHDG-01129, 1035904S (no hyphen), 3CI-106, Z3C-5226C.
+  # Anything matching plausible_pattern is accepted as-is; anything else is flagged to
+  # review rather than dropped or guessed.
+  plausible_pattern: "^[A-Z0-9]{1,6}-?[A-Z0-9]{2,10}$"
+  min_length: 3
+  max_length: 24
+  # Cyrillic letters that are visually identical to Latin ones appear inside otherwise
+  # Latin part codes (confirmed in invoice 033: VYC-00245С, Z3U-02113А, VYC-00478В).
+  # Codes are normalised to Latin for identity/dedupe; the raw text is kept for audit.
+  cyrillic_homoglyphs:
+    "А": "A"   # U+0410
+    "В": "B"   # U+0412
+    "Е": "E"   # U+0415
+    "К": "K"   # U+041A
+    "М": "M"   # U+041C
+    "Н": "H"   # U+041D
+    "О": "O"   # U+041E
+    "Р": "P"   # U+0420
+    "С": "C"   # U+0421
+    "Т": "T"   # U+0422
+    "У": "Y"   # U+0423
+    "Х": "X"   # U+0425
+    "а": "a"   # U+0430
+    "е": "e"   # U+0435
+    "о": "o"   # U+043E
+    "р": "p"   # U+0440
+    "с": "c"   # U+0441
+    "у": "y"   # U+0443
+    "х": "x"   # U+0445

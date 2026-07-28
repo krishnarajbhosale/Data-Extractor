@@ -1,0 +1,14 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(./.venv/Scripts/python.exe -c ' *)",
+      "Bash(./.venv/Scripts/python.exe run.py --help)",
+      "Bash(./.venv/Scripts/python.exe -X utf8 run.py --file \"Proforma invoices/033_Proforma Invoice LLC Chempack.pdf\" --dump)",
+      "Bash(./.venv/Scripts/python.exe -X utf8 -c ' *)",
+      "Bash(./.venv/Scripts/python.exe -X utf8 -m pytest tests/ -q)",
+      "Bash(./.venv/Scripts/python.exe -X utf8 run.py \"Proforma invoices\" --no-resume)",
+      "Bash(./.venv/Scripts/python.exe -X utf8 run.py \"Proforma invoices\")",
+      "Bash(rm -rf output)"
+    ]
+  }
+}

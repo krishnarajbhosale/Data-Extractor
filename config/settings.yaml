@@ -1,0 +1,121 @@
+# Runtime thresholds. Edit here, never in code.
+
+validation:
+  # rate * qty must equal total within this relative tolerance (0.005 = 0.5%).
+  line_tolerance_pct: 0.005
+  # Absolute floor for the line check, so tiny values are not judged by ratio alone (INR).
+  line_tolerance_abs: 0.05
+  # Sum of all line totals vs the page-1 "Basic Ex-Works" figure.
+  #
+  # Deliberately NOT a percentage. A relative tolerance scales with invoice size, so
+  # 0.5% on a 31,000,000 INR invoice is +/- 156,000 INR - easily a whole missing part,
+  # accepted silently. The line totals are exact arithmetic, so their sum should match
+  # to rounding only. Tolerance = grand_total_tolerance_abs + per_row_rounding x rows.
+  grand_total_tolerance_pct: 0.0
+  grand_total_tolerance_abs: 1.00
+  grand_total_per_row_rounding: 0.01
+
+  # What to do with an invoice whose rows do not sum to the page-1 figure.
+  #
+  #   strict     - no row from that invoice is accepted. The literal reading of the
+  #                accuracy contract: without the grand-total proof, a row that merely
+  #                looks self-consistent is not proven.
+  #   attributed - rows that individually pass rate x qty = total ARE accepted, but only
+  #                when the discrepancy is a shortfall (never a surplus) and there is at
+  #                least one rejected row to account for it. Accepted rows are marked
+  #                borderline so Layer 2 gives them a second read.
+  #
+  # strict loses good rows from any invoice containing one unreadable row; attributed
+  # keeps them but rests on the shortfall being fully explained by the rejected rows.
+  unreconciled_invoice_policy: strict
+
+  # An item-number gap means a row was lost during extraction, even when everything
+  # that WAS read looks perfect. Treated as an invoice-level completeness failure.
+  check_item_number_sequence: true
+
+master:
+  # Catalogue consistency: the same part code carrying a very different name on two
+  # invoices means one of them is mislabelled at source. Confirmed in the archive -
+  # VYC-00478B is "ALPHA CONCHOID ROLLER DRIVE" on one invoice and "SHUTTLE ROLLER" on
+  # another. A machine cannot pick the canonical name; it goes to a human.
+  # Jaccard overlap of English name tokens, below which the codes are flagged.
+  #
+  # Set high on purpose. Family words like "ALPHA" and "ROLLER" are shared by parts that
+  # are genuinely different, so the real conflict "ALPHA CONCHOID ROLLER DRIVE" vs
+  # "ALPHA SHUTTLE ROLLER" still scores 0.4 on shared tokens alone. A false flag costs
+  # one glance at review.csv; a missed one puts the wrong name on a real price.
+  name_similarity_threshold: 0.6
+  # Words too generic to count as evidence that two names agree.
+  name_stopwords:
+    - "the"
+    - "for"
+    - "and"
+    - "with"
+    - "compl"
+    - "complete"
+    - "assy"
+    - "set"
+
+audit:
+  # Fraction of otherwise-clean rows drawn at random for a Layer-2 second read.
+  sample_pct: 0.03
+  # Fixed seed keeps audit selection reproducible across re-runs.
+  seed: 20260218
+
+ollama:
+  # auto = use it if reachable, else Layer 1 only. Options: auto | on | off
+  # 'on' makes an unreachable Ollama an explicit error rather than a silent downgrade.
+  mode: off
+  host: "http://localhost:11434"
+  # Note the model name has no hyphen: qwen2.5vl:7b
+  model: "qwen2.5vl:7b"
+  # Generous because this machine has no GPU: qwen2.5vl:7b loads 6.19 GB entirely into
+  # system RAM (size_vram = 0), so a full-page transcription is minutes, not seconds.
+  timeout_seconds: 900
+  # Page image DPI. Higher is slower but materially more accurate on scanned tables.
+  render_dpi: 200
+
+  # Reading a whole scanned annexure page, for files with no text layer at all.
+  # Distinct from the row-level second read: there is no Layer-1 text read to compare
+  # against here, so the ONLY thing that can admit these rows is the Layer-1 gate
+  # itself - per-row arithmetic plus reconciliation against the page-1 Basic Ex-Works
+  # figure, which IS readable from text because only the annexure pages are scanned.
+  scanned_pages:
+    enabled: true
+
+    # Two passes at DIFFERENT resolutions, which must agree before the gate sees them.
+    #
+    # Repeating the same image at temperature 0 mostly reproduces the same answer, so
+    # identical passes prove little. Different resolutions tokenise the page
+    # differently and genuinely fail differently - measured on this archive, the same
+    # page read the rate as 175.00 at 100 dpi and 475.00 at 150 dpi (475.00 is correct).
+    # Requiring agreement across resolutions turns that into a caught disagreement
+    # rather than a silently accepted wrong price.
+    passes_dpi: [150, 200]
+    # Ollama defaults to a 4096-token context, which a full-page image alone overruns
+    # ("request (4285 tokens) exceeds the available context size"). A 200 dpi page is
+    # 4285 prompt tokens, so 8192 is ample.
+    #
+    # Do not raise this "just in case": on CPU the context size dominates runtime.
+    # Measured on this machine, the identical page took 588s for two passes at 16384
+    # and well under a third of that at 8192, for exactly the same output.
+    num_ctx: 8192
+    # Cap on the transcription itself, so a runaway generation cannot hang a batch.
+    num_predict: 4096
+
+company_guard:
+  # An invoice must look like JAIKO on BOTH of these to be accepted.
+  expected_gstin: "24AAHFJ3503A1Z4"
+  expected_name_tokens:
+    - "JAIKO INDUSTRIES"
+  # Seen in the sample set; logged and skipped, never merged into the master.
+  known_foreign_names:
+    - "J P EXTRUSIONTECH"
+    - "JP EXTRUSIONTECH"
+
+output:
+  parts_json: "output/parts.json"
+  review_csv: "output/review.csv"
+  run_report: "output/run_report.txt"
+  processed_log: "output/.processed.json"
+  images_dir: "output/images"
